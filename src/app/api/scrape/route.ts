@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseScrapedData, classifyRoleType, deepLocationCheck } from "@/lib/scraper";
 import { generateId } from "@/lib/utils";
-import { Company, Job, FundingRound } from "@/lib/types";
+import { Company, Job, FundingRound, FundingEvent } from "@/lib/types";
 
 // Demo data for testing the UI without live scraping
 function generateDemoData(): { companies: Company[]; jobs: Job[] } {
@@ -11,7 +11,10 @@ function generateDemoData(): { companies: Company[]; jobs: Job[] } {
     summary: string;
     funding: FundingRound;
     fundingDate: string;
+    fundingAmount: string;
+    leadInvestor: string;
     coInvestors: string[];
+    fundingHistory: FundingEvent[];
     vc: string;
     jobs: Array<{
       title: string;
@@ -26,7 +29,15 @@ function generateDemoData(): { companies: Company[]; jobs: Job[] } {
       summary: "Global payments and financial infrastructure platform enabling businesses to accept payments and manage revenue.",
       funding: "Series D+",
       fundingDate: "2023-03-15",
-      coInvestors: ["Sequoia", "a16z", "GV", "Tiger Global"],
+      fundingAmount: "$6.5B",
+      leadInvestor: "Sequoia Capital",
+      coInvestors: ["a16z", "GV", "Tiger Global", "Thrive Capital"],
+      fundingHistory: [
+        { round: "Series D+", amount: "$6.5B", date: "2023-03-15", lead_investor: "Sequoia Capital", participants: ["a16z", "GV", "Tiger Global"] },
+        { round: "Series D+", amount: "$600M", date: "2021-03-14", lead_investor: "Sequoia Capital", participants: ["a16z", "Fidelity", "Ireland's National Treasury"] },
+        { round: "Series C", amount: "$245M", date: "2018-09-26", lead_investor: "Tiger Global", participants: ["Sequoia", "a16z", "GV"] },
+        { round: "Series B", amount: "$80M", date: "2016-11-25", lead_investor: "CapitalG", participants: ["Sequoia", "a16z"] },
+      ],
       vc: "Sequoia Capital",
       jobs: [
         {
@@ -61,7 +72,14 @@ function generateDemoData(): { companies: Company[]; jobs: Job[] } {
       summary: "Browser-based collaborative interface design tool used by millions of designers and teams worldwide.",
       funding: "Series D+",
       fundingDate: "2022-06-01",
-      coInvestors: ["a16z", "Greylock", "Index Ventures", "Sequoia"],
+      fundingAmount: "$200M",
+      leadInvestor: "a16z",
+      coInvestors: ["Greylock", "Index Ventures", "Sequoia", "Kleiner Perkins"],
+      fundingHistory: [
+        { round: "Series D+", amount: "$200M", date: "2022-06-01", lead_investor: "a16z", participants: ["Greylock", "Index Ventures", "Sequoia"] },
+        { round: "Series D+", amount: "$200M", date: "2021-06-24", lead_investor: "a16z", participants: ["Durable Capital", "Index Ventures"] },
+        { round: "Series C", amount: "$50M", date: "2020-04-30", lead_investor: "a16z", participants: ["Sequoia", "Greylock", "Kleiner Perkins"] },
+      ],
       vc: "Index Ventures",
       jobs: [
         {
@@ -90,7 +108,14 @@ function generateDemoData(): { companies: Company[]; jobs: Job[] } {
       summary: "Swedish fintech company providing online payment solutions including buy now, pay later services.",
       funding: "Series D+",
       fundingDate: "2024-08-01",
-      coInvestors: ["Sequoia", "Silver Lake", "SoftBank"],
+      fundingAmount: "$800M",
+      leadInvestor: "Silver Lake",
+      coInvestors: ["Sequoia", "SoftBank", "Commonwealth Bank"],
+      fundingHistory: [
+        { round: "Series D+", amount: "$800M", date: "2024-08-01", lead_investor: "Silver Lake", participants: ["Sequoia", "Commonwealth Bank"] },
+        { round: "Series D+", amount: "$800M", date: "2022-07-11", lead_investor: "Sequoia", participants: ["SoftBank", "Atomico"] },
+        { round: "Series D+", amount: "$639M", date: "2021-06-10", lead_investor: "SoftBank", participants: ["Sequoia", "Silver Lake", "Atomico"] },
+      ],
       vc: "Atomico",
       jobs: [
         {
@@ -125,7 +150,14 @@ function generateDemoData(): { companies: Company[]; jobs: Job[] } {
       summary: "Cloud platform for frontend developers providing hosting, serverless functions, and development tools built around Next.js.",
       funding: "Series D+",
       fundingDate: "2024-05-01",
-      coInvestors: ["Accel", "GV", "Bedrock Capital"],
+      fundingAmount: "$250M",
+      leadInvestor: "Accel",
+      coInvestors: ["GV", "Bedrock Capital", "CRV", "SV Angel"],
+      fundingHistory: [
+        { round: "Series D+", amount: "$250M", date: "2024-05-01", lead_investor: "Accel", participants: ["GV", "Bedrock Capital"] },
+        { round: "Series C", amount: "$150M", date: "2021-11-23", lead_investor: "GIC", participants: ["Bedrock Capital", "Accel", "GV"] },
+        { round: "Series B", amount: "$40M", date: "2020-12-16", lead_investor: "GV", participants: ["Greenoaks Capital", "Bedrock Capital"] },
+      ],
       vc: "Accel",
       jobs: [
         {
@@ -154,7 +186,14 @@ function generateDemoData(): { companies: Company[]; jobs: Job[] } {
       summary: "Unified analytics platform combining data engineering, data science, and business analytics on a lakehouse architecture.",
       funding: "Series D+",
       fundingDate: "2023-09-14",
+      fundingAmount: "$500M",
+      leadInvestor: "T. Rowe Price",
       coInvestors: ["a16z", "Coatue", "Tiger Global", "Franklin Templeton"],
+      fundingHistory: [
+        { round: "Series D+", amount: "$500M", date: "2023-09-14", lead_investor: "T. Rowe Price", participants: ["a16z", "Coatue", "Franklin Templeton"] },
+        { round: "Series D+", amount: "$1.6B", date: "2021-08-31", lead_investor: "Morgan Stanley", participants: ["Baillie Gifford", "UC Investments", "a16z"] },
+        { round: "Series C", amount: "$250M", date: "2019-10-22", lead_investor: "a16z", participants: ["Coatue", "Tiger Global", "Microsoft"] },
+      ],
       vc: "a16z",
       jobs: [
         {
@@ -189,7 +228,14 @@ function generateDemoData(): { companies: Company[]; jobs: Job[] } {
       summary: "Digital banking app offering currency exchange, stock trading, crypto, and various financial services globally.",
       funding: "Series D+",
       fundingDate: "2024-07-01",
-      coInvestors: ["SoftBank", "Tiger Global", "Index Ventures"],
+      fundingAmount: "$800M",
+      leadInvestor: "Coatue",
+      coInvestors: ["SoftBank", "Tiger Global", "Index Ventures", "D1 Capital"],
+      fundingHistory: [
+        { round: "Series D+", amount: "$800M", date: "2024-07-01", lead_investor: "Coatue", participants: ["D1 Capital", "Tiger Global"] },
+        { round: "Series D+", amount: "$800M", date: "2021-07-15", lead_investor: "SoftBank", participants: ["Tiger Global", "Index Ventures"] },
+        { round: "Series C", amount: "$580M", date: "2020-02-24", lead_investor: "TCV", participants: ["SoftBank", "Index Ventures", "Ribbit Capital"] },
+      ],
       vc: "Index Ventures",
       jobs: [
         {
@@ -230,7 +276,13 @@ function generateDemoData(): { companies: Company[]; jobs: Job[] } {
       summary: "Productivity platform that combines notes, docs, databases, and project management in a unified workspace.",
       funding: "Series C",
       fundingDate: "2022-10-01",
+      fundingAmount: "$275M",
+      leadInvestor: "Coatue",
       coInvestors: ["Sequoia", "Index Ventures", "Coatue"],
+      fundingHistory: [
+        { round: "Series C", amount: "$275M", date: "2022-10-01", lead_investor: "Coatue", participants: ["Sequoia", "Index Ventures"] },
+        { round: "Series B", amount: "$50M", date: "2020-04-01", lead_investor: "Index Ventures", participants: ["Sequoia"] },
+      ],
       vc: "Index Ventures",
       jobs: [
         {
@@ -259,7 +311,14 @@ function generateDemoData(): { companies: Company[]; jobs: Job[] } {
       summary: "Cloud security company providing agentless scanning and risk assessment for cloud infrastructure.",
       funding: "Series D+",
       fundingDate: "2024-05-01",
-      coInvestors: ["Sequoia", "Index", "Insight Partners", "Greenoaks"],
+      fundingAmount: "$1B",
+      leadInvestor: "Thrive Capital",
+      coInvestors: ["Sequoia", "Index Ventures", "Insight Partners", "Greenoaks"],
+      fundingHistory: [
+        { round: "Series D+", amount: "$1B", date: "2024-05-01", lead_investor: "Thrive Capital", participants: ["Sequoia", "Insight Partners", "Greenoaks"] },
+        { round: "Series C", amount: "$300M", date: "2022-02-24", lead_investor: "Insight Partners", participants: ["Sequoia", "Index Ventures", "Greenoaks"] },
+        { round: "Series B", amount: "$130M", date: "2021-03-25", lead_investor: "Greenoaks", participants: ["Sequoia", "Index Ventures", "Salesforce Ventures"] },
+      ],
       vc: "Sequoia Capital",
       jobs: [
         {
@@ -288,7 +347,14 @@ function generateDemoData(): { companies: Company[]; jobs: Job[] } {
       summary: "Paris-based AI company building open-source and commercial large language models, positioning as Europe's leading AI lab.",
       funding: "Series B",
       fundingDate: "2024-06-01",
+      fundingAmount: "$640M",
+      leadInvestor: "General Catalyst",
       coInvestors: ["a16z", "Lightspeed", "BPI France", "General Catalyst"],
+      fundingHistory: [
+        { round: "Series B", amount: "$640M", date: "2024-06-01", lead_investor: "General Catalyst", participants: ["a16z", "Lightspeed", "Salesforce", "BPI France"] },
+        { round: "Series A", amount: "$415M", date: "2023-12-11", lead_investor: "a16z", participants: ["Lightspeed", "BPI France", "Nvidia"] },
+        { round: "Seed", amount: "$113M", date: "2023-06-13", lead_investor: "Lightspeed", participants: ["BPI France", "Xavier Niel"] },
+      ],
       vc: "a16z",
       jobs: [
         {
@@ -317,7 +383,14 @@ function generateDemoData(): { companies: Company[]; jobs: Job[] } {
       summary: "German enterprise software company specializing in process mining, helping organizations optimize business processes with AI.",
       funding: "Series D+",
       fundingDate: "2022-06-01",
-      coInvestors: ["Accel", "Arena Holdings", "Durable Capital"],
+      fundingAmount: "$400M",
+      leadInvestor: "Durable Capital",
+      coInvestors: ["Accel", "Arena Holdings", "Durable Capital", "T. Rowe Price"],
+      fundingHistory: [
+        { round: "Series D+", amount: "$400M", date: "2022-06-01", lead_investor: "Durable Capital", participants: ["Accel", "Arena Holdings", "T. Rowe Price"] },
+        { round: "Series C", amount: "$1B", date: "2021-06-02", lead_investor: "Arena Holdings", participants: ["Accel", "Durable Capital", "Franklin Templeton"] },
+        { round: "Series B", amount: "$50M", date: "2018-11-01", lead_investor: "Accel", participants: ["83North"] },
+      ],
       vc: "Accel",
       jobs: [
         {
@@ -354,7 +427,10 @@ function generateDemoData(): { companies: Company[]; jobs: Job[] } {
       summary_ai: demo.summary,
       latest_funding_round: demo.funding,
       funding_date: demo.fundingDate,
+      funding_amount: demo.fundingAmount,
+      lead_investor: demo.leadInvestor,
       co_investors: demo.coInvestors,
+      funding_history: demo.fundingHistory,
       source_vc: demo.vc,
     });
 

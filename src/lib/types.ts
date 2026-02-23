@@ -23,6 +23,14 @@ export interface VC {
   is_active: boolean;
 }
 
+export interface FundingEvent {
+  round: FundingRound;
+  amount?: string;
+  date?: string;
+  lead_investor?: string;
+  participants?: string[];
+}
+
 export interface Company {
   id: string;
   name: string;
@@ -30,7 +38,10 @@ export interface Company {
   summary_ai?: string;
   latest_funding_round: FundingRound;
   funding_date?: string;
+  funding_amount?: string;
+  lead_investor?: string;
   co_investors: string[];
+  funding_history?: FundingEvent[];
   source_vc: string;
   logo_url?: string;
   website?: string;
@@ -63,13 +74,20 @@ export type RoleType =
   | "Engineering"
   | "Product"
   | "Design"
-  | "Data"
+  | "Data & Analytics"
   | "Marketing"
-  | "Sales"
+  | "Sales & Business Development"
   | "Operations"
-  | "Finance"
-  | "Legal"
-  | "HR"
+  | "Finance & Accounting"
+  | "Legal & Compliance"
+  | "People & Talent"
+  | "Customer Success"
+  | "Security"
+  | "IT & Infrastructure"
+  | "Communications"
+  | "Research"
+  | "Executive"
+  | "Consulting"
   | "Other";
 
 export interface CompanyWithJobs extends Company {

@@ -9,6 +9,7 @@ import {
 
 export function classifyRoleType(title: string): RoleType {
   const t = title.toLowerCase();
+
   if (
     t.includes("engineer") ||
     t.includes("developer") ||
@@ -20,50 +21,174 @@ export function classifyRoleType(title: string): RoleType {
     t.includes("full-stack") ||
     t.includes("software") ||
     t.includes("platform") ||
-    t.includes("infrastructure")
+    t.includes("architect") ||
+    t.includes("cto")
   )
     return "Engineering";
-  if (t.includes("product manager") || t.includes("product lead") || t.includes("pm"))
+
+  if (
+    t.includes("product manager") ||
+    t.includes("product lead") ||
+    t.includes("product owner") ||
+    t.includes("product director") ||
+    t.includes("vp product") ||
+    t.includes("head of product") ||
+    (t.includes("pm") && !t.includes("rpm"))
+  )
     return "Product";
-  if (t.includes("design") || t.includes("ux") || t.includes("ui"))
+
+  if (
+    t.includes("design") ||
+    t.includes("ux") ||
+    t.includes("ui") ||
+    t.includes("creative director") ||
+    t.includes("brand")
+  )
     return "Design";
+
   if (
     t.includes("data") ||
     t.includes("analytics") ||
     t.includes("machine learning") ||
     t.includes("ml ") ||
-    t.includes("ai ")
+    t.includes("ai ") ||
+    t.includes("scientist") ||
+    t.includes("business intelligence") ||
+    t.includes("bi ")
   )
-    return "Data";
-  if (t.includes("marketing") || t.includes("growth") || t.includes("content"))
+    return "Data & Analytics";
+
+  if (t.includes("research") || t.includes("r&d"))
+    return "Research";
+
+  if (
+    t.includes("security") ||
+    t.includes("infosec") ||
+    t.includes("cybersecurity") ||
+    t.includes("ciso") ||
+    t.includes("threat")
+  )
+    return "Security";
+
+  if (
+    t.includes("it ") ||
+    t.includes("system admin") ||
+    t.includes("network") ||
+    t.includes("helpdesk") ||
+    t.includes("support engineer")
+  )
+    return "IT & Infrastructure";
+
+  if (
+    t.includes("marketing") ||
+    t.includes("growth") ||
+    t.includes("content") ||
+    t.includes("seo") ||
+    t.includes("sem") ||
+    t.includes("demand gen") ||
+    t.includes("social media") ||
+    t.includes("developer rel") ||
+    t.includes("developer advocate") ||
+    t.includes("devrel") ||
+    t.includes("evangelist")
+  )
     return "Marketing";
+
+  if (
+    t.includes("communications") ||
+    t.includes("public relations") ||
+    t.includes("pr ") ||
+    t.includes("comms") ||
+    t.includes("copywriter") ||
+    t.includes("editor")
+  )
+    return "Communications";
+
   if (
     t.includes("sales") ||
     t.includes("account executive") ||
     t.includes("business development") ||
     t.includes("bdr") ||
-    t.includes("sdr")
+    t.includes("sdr") ||
+    t.includes("revenue") ||
+    t.includes("partnerships") ||
+    t.includes("channel")
   )
-    return "Sales";
+    return "Sales & Business Development";
+
+  if (
+    t.includes("customer success") ||
+    t.includes("customer support") ||
+    t.includes("client") ||
+    t.includes("solutions engineer") ||
+    t.includes("solutions architect") ||
+    t.includes("technical account") ||
+    t.includes("implementation")
+  )
+    return "Customer Success";
+
+  if (
+    t.includes("consultant") ||
+    t.includes("consulting") ||
+    t.includes("advisory")
+  )
+    return "Consulting";
+
   if (
     t.includes("operations") ||
     t.includes("ops") ||
     t.includes("supply chain") ||
-    t.includes("logistics")
+    t.includes("logistics") ||
+    t.includes("procurement")
   )
     return "Operations";
-  if (t.includes("finance") || t.includes("accounting") || t.includes("controller"))
-    return "Finance";
-  if (t.includes("legal") || t.includes("compliance") || t.includes("counsel"))
-    return "Legal";
+
+  if (
+    t.includes("finance") ||
+    t.includes("accounting") ||
+    t.includes("controller") ||
+    t.includes("cfo") ||
+    t.includes("treasurer") ||
+    t.includes("tax") ||
+    t.includes("audit")
+  )
+    return "Finance & Accounting";
+
+  if (
+    t.includes("legal") ||
+    t.includes("compliance") ||
+    t.includes("counsel") ||
+    t.includes("regulatory") ||
+    t.includes("policy") ||
+    t.includes("privacy")
+  )
+    return "Legal & Compliance";
+
   if (
     t.includes("people") ||
     t.includes("talent") ||
     t.includes("recruiter") ||
+    t.includes("recruiting") ||
     t.includes("human resources") ||
-    t.includes("hr ")
+    t.includes("hr ") ||
+    t.includes("culture") ||
+    t.includes("dei") ||
+    t.includes("workplace")
   )
-    return "HR";
+    return "People & Talent";
+
+  if (
+    t.includes("chief") ||
+    t.includes("ceo") ||
+    t.includes("coo") ||
+    t.includes("vp ") ||
+    t.includes("vice president") ||
+    t.includes("head of") ||
+    t.includes("director") ||
+    t.includes("general manager")
+  )
+    return "Executive";
+
   return "Other";
 }
 
