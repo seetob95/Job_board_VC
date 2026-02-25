@@ -68,4 +68,16 @@ export const SEED_VCS: VC[] = [
     portfolio_url: "https://northzone.com/portfolio/",
     is_active: true,
   },
+  {
+    id: generateId(),
+    name: "Coatue",
+    portfolio_url: "https://www.coatue.com/portfolio",
+    is_active: true,
+  },
+  {
+    id: generateId(),
+    name: "Spark Capital",
+    portfolio_url: "https://www.sparkcapital.com/portfolio",
+    is_active: true,
+  },
 ];
