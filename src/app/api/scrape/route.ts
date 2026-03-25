@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { parseScrapedData, classifyRoleType, deepLocationCheck } from "@/lib/scraper";
+import { classifyRoleType, deepLocationCheck } from "@/lib/scraper";
 import { generateId } from "@/lib/utils";
 import { Company, Job, FundingRound, FundingEvent } from "@/lib/types";
+import {
+  extractPage,
+  extractPages,
+  mapSite,
+  isTavilyConfigured,
+} from "@/lib/tavily";
+import Anthropic from "@anthropic-ai/sdk";
 
 // Demo data for testing the UI without live scraping
 function generateDemoData(): { companies: Company[]; jobs: Job[] } {
@@ -460,6 +467,215 @@ function generateDemoData(): { companies: Company[]; jobs: Job[] } {
   return { companies, jobs };
 }
 
+// ─── Hybrid scraping pipeline ───────────────────────────────────────
+// Step 1: Tavily Extract — fetch & render the VC portfolio page (handles JS)
+// Step 2: Claude — parse the clean markdown into structured company list
+// Step 3: Tavily Extract — fetch career pages for each discovered company
+// Step 4: Claude — parse career page content into structured job listings
+// Step 5: Rule-based enrichment — location tagging, role classification
+
+interface ParsedCompany {
+  name: string;
+  website: string;
+  description: string;
+  careers_url?: string;
+}
+
+interface ParsedJob {
+  title: string;
+  location: string;
+  url: string;
+  description: string;
+}
+
+const anthropic = process.env.ANTHROPIC_API_KEY
+  ? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+  : null;
+
+/**
+ * Use Claude to extract structured company data from portfolio page markdown.
+ */
+async function parsePortfolioWithClaude(
+  markdown: string,
+  vcName: string,
+  portfolioUrl: string
+): Promise<ParsedCompany[]> {
+  if (!anthropic) return [];
+
+  // Truncate to avoid excessive tokens — portfolio pages can be huge
+  const truncated = markdown.slice(0, 30000);
+
+  try {
+    const message = await anthropic.messages.create({
+      model: "claude-sonnet-4-20250514",
+      max_tokens: 4096,
+      messages: [
+        {
+          role: "user",
+          content: `You are parsing a VC portfolio page from ${vcName} (${portfolioUrl}).
+
+Extract all portfolio companies listed on this page. For each company, provide:
+- name: company name
+- website: company website URL (full URL if available, otherwise best guess)
+- description: brief description if mentioned on the page
+- careers_url: if a careers/jobs link is visible, include it
+
+Return a JSON array. Example:
+[{"name": "Stripe", "website": "https://stripe.com", "description": "Financial infrastructure", "careers_url": "https://stripe.com/jobs"}]
+
+RULES:
+- Only include actual portfolio companies, NOT navigation links, social media, or the VC firm itself
+- If no companies are found, return an empty array []
+- Return ONLY valid JSON, no markdown fences or explanation
+
+Page content:
+${truncated}`,
+        },
+      ],
+    });
+
+    const text =
+      message.content[0].type === "text" ? message.content[0].text : "";
+    // Strip markdown fences if present
+    const cleaned = text.replace(/^```json?\s*/, "").replace(/\s*```$/, "");
+    return JSON.parse(cleaned) as ParsedCompany[];
+  } catch (error) {
+    console.error("Claude portfolio parsing failed:", error);
+    return [];
+  }
+}
+
+/**
+ * Use Claude to extract job listings from a careers page markdown.
+ */
+async function parseJobsWithClaude(
+  markdown: string,
+  companyName: string,
+  pageUrl: string
+): Promise<ParsedJob[]> {
+  if (!anthropic) return [];
+
+  const truncated = markdown.slice(0, 20000);
+
+  try {
+    const message = await anthropic.messages.create({
+      model: "claude-sonnet-4-20250514",
+      max_tokens: 4096,
+      messages: [
+        {
+          role: "user",
+          content: `You are parsing a careers/jobs page for ${companyName} (${pageUrl}).
+
+Extract all job listings. For each job, provide:
+- title: job title
+- location: location as stated (city, country, remote, etc.)
+- url: direct link to the job posting if available, otherwise "${pageUrl}"
+- description: brief description or requirements if visible
+
+Return a JSON array. Example:
+[{"title": "Senior Engineer", "location": "London, UK", "url": "https://company.com/jobs/123", "description": "Build backend services..."}]
+
+RULES:
+- Only include actual job listings, NOT page navigation or category headers
+- If no jobs are found, return an empty array []
+- Return ONLY valid JSON, no markdown fences or explanation
+- Include ALL jobs you can find, not just a few examples
+
+Page content:
+${truncated}`,
+        },
+      ],
+    });
+
+    const text =
+      message.content[0].type === "text" ? message.content[0].text : "";
+    const cleaned = text.replace(/^```json?\s*/, "").replace(/\s*```$/, "");
+    return JSON.parse(cleaned) as ParsedJob[];
+  } catch (error) {
+    console.error(`Claude job parsing failed for ${companyName}:`, error);
+    return [];
+  }
+}
+
+/**
+ * Fallback: basic fetch + cheerio when Tavily is not configured
+ */
+async function fallbackFetchHTML(url: string): Promise<string | null> {
+  try {
+    const response = await fetch(url, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) return null;
+    return response.text();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Try to find a careers page URL for a company.
+ * Uses Tavily map to discover links, then looks for career-related paths.
+ */
+async function findCareersUrl(
+  companyWebsite: string,
+  knownCareersUrl?: string
+): Promise<string | null> {
+  if (knownCareersUrl) return knownCareersUrl;
+
+  if (!isTavilyConfigured()) {
+    // Best-guess common patterns
+    const base = companyWebsite.replace(/\/$/, "");
+    const guesses = [
+      `${base}/careers`,
+      `${base}/jobs`,
+      `${base}/open-positions`,
+    ];
+    // Try the first one that resolves
+    for (const guess of guesses) {
+      try {
+        const res = await fetch(guess, {
+          method: "HEAD",
+          signal: AbortSignal.timeout(5000),
+        });
+        if (res.ok) return guess;
+      } catch {
+        // continue
+      }
+    }
+    return null;
+  }
+
+  // Use Tavily map to find career-related pages
+  const pages = await mapSite(companyWebsite, {
+    limit: 30,
+    instructions: "Find career, jobs, or open positions pages",
+  });
+
+  const careerPatterns = [
+    /career/i,
+    /jobs/i,
+    /positions/i,
+    /openings/i,
+    /hiring/i,
+    /join-us/i,
+    /join_us/i,
+    /work-with-us/i,
+    /opportunities/i,
+  ];
+
+  for (const page of pages) {
+    if (careerPatterns.some((p) => p.test(page))) {
+      return page;
+    }
+  }
+
+  return null;
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
@@ -479,48 +695,52 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Attempt to scrape the portfolio URL
-    // In production, this would use Playwright/Firecrawl/Browserless
-    // For now, we use fetch + cheerio for basic HTML parsing
-    try {
-      const response = await fetch(portfolio_url, {
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        },
-        signal: AbortSignal.timeout(15000),
+    const useTavily = isTavilyConfigured();
+    const useClaude = !!anthropic;
+
+    // ── Step 1: Fetch the portfolio page ──────────────────────────────
+    let portfolioMarkdown: string | null = null;
+
+    if (useTavily) {
+      const page = await extractPage(portfolio_url);
+      portfolioMarkdown = page?.content ?? null;
+    }
+
+    // Fallback to basic fetch if Tavily fails or isn't configured
+    if (!portfolioMarkdown) {
+      portfolioMarkdown = await fallbackFetchHTML(portfolio_url);
+    }
+
+    if (!portfolioMarkdown) {
+      return NextResponse.json({
+        companies: [],
+        jobs: [],
+        message: `Could not fetch ${portfolio_url}. Check the URL or configure TAVILY_API_KEY for JS-rendered pages.`,
       });
+    }
 
-      if (!response.ok) {
-        // If scraping fails, return empty data rather than error
-        return NextResponse.json({
-          companies: [],
-          jobs: [],
-          message: `Could not reach ${portfolio_url} (status ${response.status}). Configure Playwright or Firecrawl for production scraping.`,
-        });
-      }
+    // ── Step 2: Parse portfolio into company list ─────────────────────
+    let parsedCompanies: ParsedCompany[] = [];
 
-      const html = await response.text();
+    if (useClaude) {
+      parsedCompanies = await parsePortfolioWithClaude(
+        portfolioMarkdown,
+        vc_name,
+        portfolio_url
+      );
+    }
 
-      // Basic extraction - in production this would be much more sophisticated
-      // using Playwright for JS-rendered pages and custom parsers per VC
+    // Fallback: basic link extraction with cheerio if Claude unavailable
+    if (parsedCompanies.length === 0) {
       const { load } = await import("cheerio");
-      const $ = load(html);
+      const $ = load(portfolioMarkdown);
+      const seen = new Set<string>();
 
-      // Generic extraction: try common patterns
-      const companyLinks: Array<{
-        name: string;
-        url: string;
-        description: string;
-      }> = [];
-
-      // Try common portfolio page patterns
       $("a[href]").each((_, el) => {
         const $el = $(el);
         const href = $el.attr("href") || "";
         const text = $el.text().trim();
 
-        // Skip navigation/footer links
         if (
           text.length > 2 &&
           text.length < 100 &&
@@ -528,65 +748,158 @@ export async function POST(request: NextRequest) {
           !href.includes("linkedin") &&
           !href.includes("facebook") &&
           !href.startsWith("#") &&
-          !href.includes("mailto")
+          !href.includes("mailto") &&
+          !seen.has(text.toLowerCase())
         ) {
-          const parentText = $el.parent().text().trim();
-          if (parentText.length > text.length + 5) {
-            companyLinks.push({
-              name: text,
-              url: href.startsWith("http")
-                ? href
-                : new URL(href, portfolio_url).toString(),
-              description: parentText.replace(text, "").trim().slice(0, 200),
-            });
-          }
+          seen.add(text.toLowerCase());
+          const fullUrl = href.startsWith("http")
+            ? href
+            : (() => {
+                try {
+                  return new URL(href, portfolio_url).toString();
+                } catch {
+                  return href;
+                }
+              })();
+
+          parsedCompanies.push({
+            name: text,
+            website: fullUrl,
+            description:
+              $el.parent().text().trim().replace(text, "").trim().slice(0, 200),
+          });
         }
       });
 
-      // Deduplicate and limit
-      const seen = new Set<string>();
-      const uniqueCompanies = companyLinks.filter((c) => {
-        if (seen.has(c.name.toLowerCase())) return false;
-        seen.add(c.name.toLowerCase());
-        return true;
-      }).slice(0, 50);
+      parsedCompanies = parsedCompanies.slice(0, 50);
+    }
 
-      // Convert to our data format
-      const companies: Company[] = [];
-      const jobs: Job[] = [];
-
-      for (const item of uniqueCompanies) {
-        const companyId = generateId();
-        companies.push({
-          id: companyId,
-          name: item.name,
-          description: item.description,
-          latest_funding_round: "Unknown",
-          co_investors: [],
-          source_vc: vc_name,
-          website: item.url,
-        });
-      }
-
-      return NextResponse.json({
-        companies,
-        jobs,
-        message: `Extracted ${companies.length} companies from ${vc_name}. Job details require deeper scraping with Playwright.`,
-      });
-    } catch (fetchError) {
+    if (parsedCompanies.length === 0) {
       return NextResponse.json({
         companies: [],
         jobs: [],
-        message: `Scraping ${vc_name} failed: ${fetchError instanceof Error ? fetchError.message : "Unknown error"}. For production use, configure Playwright or Firecrawl.`,
+        message: `No companies found on ${vc_name}'s portfolio page. The page structure may not be supported yet.`,
       });
     }
+
+    // ── Step 3: Find and fetch career pages ───────────────────────────
+    // Limit to first 15 companies to stay within API credits
+    const companiesToScrape = parsedCompanies.slice(0, 15);
+    const companies: Company[] = [];
+    const jobs: Job[] = [];
+
+    // Find career URLs in parallel
+    const careersUrlPromises = companiesToScrape.map((c) =>
+      findCareersUrl(c.website, c.careers_url)
+    );
+    const careersUrls = await Promise.all(careersUrlPromises);
+
+    // Batch extract all career pages that we found
+    const validCareersEntries: Array<{
+      companyIndex: number;
+      url: string;
+    }> = [];
+
+    for (let i = 0; i < careersUrls.length; i++) {
+      if (careersUrls[i]) {
+        validCareersEntries.push({
+          companyIndex: i,
+          url: careersUrls[i]!,
+        });
+      }
+    }
+
+    // Fetch career pages in batch via Tavily
+    let careerPages: Map<number, string> = new Map();
+
+    if (useTavily && validCareersEntries.length > 0) {
+      const urls = validCareersEntries.map((e) => e.url);
+      const pages = await extractPages(urls);
+
+      // Map results back to company indices
+      for (let i = 0; i < pages.length; i++) {
+        const entry = validCareersEntries.find(
+          (e) => e.url === pages[i].url
+        );
+        if (entry) {
+          careerPages.set(entry.companyIndex, pages[i].content);
+        }
+      }
+    } else if (validCareersEntries.length > 0) {
+      // Fallback: fetch career pages with basic fetch
+      const fetchPromises = validCareersEntries.map(async (entry) => {
+        const html = await fallbackFetchHTML(entry.url);
+        if (html) careerPages.set(entry.companyIndex, html);
+      });
+      await Promise.all(fetchPromises);
+    }
+
+    // ── Step 4: Parse jobs from career pages ──────────────────────────
+    for (let i = 0; i < companiesToScrape.length; i++) {
+      const parsed = companiesToScrape[i];
+      const companyId = generateId();
+
+      companies.push({
+        id: companyId,
+        name: parsed.name,
+        description: parsed.description || "",
+        latest_funding_round: "Unknown",
+        co_investors: [],
+        source_vc: vc_name,
+        website: parsed.website,
+      });
+
+      const careerContent = careerPages.get(i);
+      if (!careerContent) continue;
+
+      let parsedJobs: ParsedJob[] = [];
+
+      if (useClaude) {
+        parsedJobs = await parseJobsWithClaude(
+          careerContent,
+          parsed.name,
+          careersUrls[i] || parsed.website
+        );
+      }
+
+      // ── Step 5: Convert to app data model with rule-based enrichment ─
+      for (const jobData of parsedJobs) {
+        const { tags, isEurope } = deepLocationCheck(
+          jobData.location || jobData.title,
+          jobData.description || ""
+        );
+
+        jobs.push({
+          id: generateId(),
+          company_id: companyId,
+          title: jobData.title,
+          description_raw: jobData.description || "",
+          location_tags: tags,
+          is_europe: isEurope,
+          is_priority: false,
+          status: "Wishlist",
+          url: jobData.url || careersUrls[i] || parsed.website,
+          role_type: classifyRoleType(jobData.title),
+          created_at: new Date().toISOString(),
+        });
+      }
+    }
+
+    const method = useTavily ? "Tavily" : "basic fetch";
+    const parsing = useClaude ? "Claude AI" : "rule-based";
+
+    return NextResponse.json({
+      companies,
+      jobs,
+      message: `Found ${companies.length} companies and ${jobs.length} jobs from ${vc_name} (fetched via ${method}, parsed with ${parsing}).`,
+    });
   } catch (error) {
     return NextResponse.json(
       {
-        error: "Invalid request body",
+        error: "Scraping failed",
         details: error instanceof Error ? error.message : "Unknown error",
       },
-      { status: 400 }
+      { status: 500 }
     );
   }
 }
